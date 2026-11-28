@@ -116,7 +116,7 @@ cp -R "$(brew --prefix omnisuite)/libexec/data" "$(brew --prefix)/var/omnisuite/
 ## Requirements
 
 - macOS (Apple Silicon recommended) or Linux
-- Python 3.11–3.13 (installed automatically by the Homebrew formula)
+- Python 3.11–3.14 (installed automatically by the Homebrew formula)
 - Optional: an NVIDIA GPU. It is used whenever PyTorch can see it. The Linux
   wheels from PyPI bring CUDA along. On Windows, install the CUDA build of
   PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/) before
