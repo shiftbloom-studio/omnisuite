@@ -1,7 +1,7 @@
 # OmniSuite
 
 Local voice synthesis & cloning server, built on FastAPI + PyTorch (Apple Metal
-accelerated). Implements [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice).
+or NVIDIA CUDA accelerated). Implements [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice).
 
 ## Install
 
@@ -144,10 +144,32 @@ action `speak`. OmniSuite asks for that action under `voices/<hash of the
 voice's clip>/` and sends each receipt as
 `PUT /voices/<hash>/receipts/<receipt id>`.
 
+## Your data
+
+Voices, generated files, the signing key and the receipts live outside the app
+folder, so an upgrade keeps them: in `~/.omnisuite/data` with the install
+script, in `$(brew --prefix)/var/omnisuite/data` with Homebrew. Set
+`OMNISUITE_DATA_DIR` to keep them somewhere else. A checkout uses its own
+`data/` folder.
+
+Version 0.1.0 kept them inside the app folder. The install script takes that
+folder along by itself. `brew upgrade` removes it together with the old
+version, so copy it before you upgrade:
+
+```sh
+mkdir -p "$(brew --prefix)/var/omnisuite"
+cp -R "$(brew --prefix omnisuite)/libexec/data" "$(brew --prefix)/var/omnisuite/data"
+```
+
 ## Requirements
 
 - macOS (Apple Silicon recommended) or Linux
 - Python 3.11–3.13 (installed automatically by the Homebrew formula)
+- Optional: an NVIDIA GPU. It is used whenever PyTorch can see it. The Linux
+  wheels from PyPI bring CUDA along. On Windows, install the CUDA build of
+  PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/) before
+  the other requirements, in exactly the version `requirements.txt` pins. With
+  any other version, pip replaces it with the CPU build.
 
 ## License
 
