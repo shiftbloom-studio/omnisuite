@@ -1,7 +1,7 @@
 # OmniSuite
 
 Local voice synthesis & cloning server, built on FastAPI + PyTorch (Apple Metal
-accelerated). Implements [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice).
+or NVIDIA CUDA accelerated). Implements [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice).
 
 ## Install
 
@@ -38,6 +38,24 @@ If you reach it under another name, list that name without a port:
 for another device on your network: start with `omnisuite --host 0.0.0.0` and
 list the PC's address, such as `192.168.1.20`.
 
+## Voices
+
+A voice is enrolled by reading. OmniSuite makes up a sentence, you read it
+aloud, and Whisper checks the words on your machine. That recording becomes the
+voice, with the sentence as its transcript, so there is nothing to type. A clip
+taken from a video or a voice message does not contain the sentence and will
+not pass. Sentences come in English and German for now.
+
+You can still upload a clip instead. Such a voice works the same, but OmniSuite
+remembers the difference, and `omnisuite verify` shows it for every file made
+on your machine.
+
+One thing this does not prove: that a person read the sentence. Another voice
+model could read it too. It shows that the voice was there and spoke on
+request, which a clip from somewhere else cannot do.
+
+The first enrolment downloads Whisper, about 1.6 GB.
+
 ## Receipts
 
 Every file OmniSuite writes is marked as AI-generated, twice:
@@ -50,7 +68,7 @@ Every file OmniSuite writes is marked as AI-generated, twice:
   and the manifest got lost on the way.
 
 A copy of each receipt stays in `data/receipts`. The text you typed never goes
-into the file.
+into the file, and neither does the voice that spoke it.
 
 Check any audio file:
 
@@ -63,7 +81,11 @@ clip.wav: AI-generated, receipt intact
   receipt    signed by this install (OmniSuite install 3fa9c2d1)
              5d0c0b9e-7a41-4c0e-9d6b-2f1e8a3b7c55, 2026-11-27T21:03:11+00:00, k2-fsa/OmniVoice
   watermark  found, tag 3fa2, matches the receipt
+  voice      enrolled by reading a sentence aloud
 ```
+
+The last line is there for files made on this machine. For a voice from an
+uploaded clip it reads `not enrolled, taken from an uploaded clip`.
 
 From a checkout, run `python receipts.py verify clip.wav`. Add `--json` for
 scripts. The exit code is 0 for an intact receipt, 3 when only the watermark is
@@ -81,10 +103,32 @@ The first start also downloads the AudioSeal weights. And a caveat that belongs
 here: a watermark can be removed by someone who tries hard enough, so a file
 without a mark is not proof that a person spoke it.
 
+## Your data
+
+Voices, generated files, the signing key and the receipts live outside the app
+folder, so an upgrade keeps them: in `~/.omnisuite/data` with the install
+script, in `$(brew --prefix)/var/omnisuite/data` with Homebrew. Set
+`OMNISUITE_DATA_DIR` to keep them somewhere else. A checkout uses its own
+`data/` folder.
+
+Version 0.1.0 kept them inside the app folder. The install script takes that
+folder along by itself. `brew upgrade` removes it together with the old
+version, so copy it before you upgrade:
+
+```sh
+mkdir -p "$(brew --prefix)/var/omnisuite"
+cp -R "$(brew --prefix omnisuite)/libexec/data" "$(brew --prefix)/var/omnisuite/data"
+```
+
 ## Requirements
 
 - macOS (Apple Silicon recommended) or Linux
 - Python 3.11–3.13 (installed automatically by the Homebrew formula)
+- Optional: an NVIDIA GPU. It is used whenever PyTorch can see it. The Linux
+  wheels from PyPI bring CUDA along. On Windows, install the CUDA build of
+  PyTorch from [pytorch.org](https://pytorch.org/get-started/locally/) before
+  the other requirements, in exactly the version `requirements.txt` pins. With
+  any other version, pip replaces it with the CPU build.
 
 ## License
 
