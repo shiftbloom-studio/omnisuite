@@ -125,4 +125,4 @@ cp -R "$(brew --prefix omnisuite)/libexec/data" "$(brew --prefix)/var/omnisuite/
 
 ## License
 
-[AGPL-3.0](LICENSE)
+[MIT License](LICENSE)
