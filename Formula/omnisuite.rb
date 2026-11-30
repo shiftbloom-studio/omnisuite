@@ -3,7 +3,7 @@ class Omnisuite < Formula
   homepage "https://github.com/shiftbloom-studio/omnisuite"
   url "https://github.com/shiftbloom-studio/omnisuite/releases/download/v0.1.0/omnisuite-v0.1.0.zip"
   sha256 "2ecacbd5d25e6841d26935965f9bf14ea03a61bee8eab48c7a1ccbbb3efb5eac"
-  license "AGPL-3.0"
+  license "MIT"
 
   depends_on "python@3.14"
 
