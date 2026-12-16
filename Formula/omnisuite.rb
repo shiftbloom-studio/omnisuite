@@ -1,8 +1,8 @@
 class Omnisuite < Formula
   desc "Local voice synthesis and cloning server"
   homepage "https://github.com/shiftbloom-studio/omnisuite"
-  url "https://github.com/shiftbloom-studio/omnisuite/releases/download/v0.1.0/omnisuite-v0.1.0.zip"
-  sha256 "2ecacbd5d25e6841d26935965f9bf14ea03a61bee8eab48c7a1ccbbb3efb5eac"
+  url "https://github.com/shiftbloom-studio/omnisuite/releases/download/v0.2.0/omnisuite-v0.2.0.zip"
+  sha256 "ec616bf9d559e4dd51a7ad763d645e6b7b32fdab335863efe3aff9dfb6f7efcb"
   license "MIT"
 
   depends_on "python@3.14"
