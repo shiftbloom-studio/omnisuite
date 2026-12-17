@@ -178,6 +178,21 @@ cp -R "$(brew --prefix omnisuite)/libexec/data" "$(brew --prefix)/var/omnisuite/
   the other requirements, in exactly the version `requirements.txt` pins. With
   any other version, pip replaces it with the CPU build.
 
+## Development
+
+From a checkout, `./start.sh` (or `start.bat` on Windows) starts the server with
+`--reload` at <http://localhost:8000>, using `.venv` if present, otherwise a
+Python 3.11-3.14 it finds. Tests:
+
+```sh
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The AudioSeal watermark tests download model weights and only run with
+`OMNISUITE_TEST_AUDIOSEAL=1`. `test_engine.py` is a manual engine check that
+loads the full model, not part of the pytest run.
+
 ## License
 
 [MIT License](LICENSE)
