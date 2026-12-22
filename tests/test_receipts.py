@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 import soundfile as sf
 
@@ -246,7 +247,7 @@ def test_unreadable_audio_is_reported_not_raised(marker, tmp_path):
     junk = tmp_path / "notes.txt"
     junk.write_text("not audio")
     result = verify(junk, marker)
-    assert result["verdict"] == "unmarked"
+    assert result["verdict"] == "unchecked"
     assert result["watermark"]["found"] is None
     assert "error" in result["watermark"]
 
@@ -285,6 +286,69 @@ def test_cli_exit_codes(cli, marker, tmp_path, capsys):
     assert "does not prove" in capsys.readouterr().out
 
     assert cli(["verify", str(tmp_path / "missing.wav")]) == 1
+
+
+def test_cli_says_when_a_file_could_not_be_checked(cli, marker, tmp_path, capsys, monkeypatch):
+    plain = tmp_path / "plain.wav"
+    sf.write(plain, speechlike(1.0), SAMPLE_RATE, subtype="PCM_16")
+    signed, _ = make_file(marker, tmp_path)
+
+    def no_weights(self, audio, sample_rate):
+        raise OSError("weights could not be downloaded")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeWatermark, "detect", no_weights)
+        assert cli(["verify", str(plain)]) == 7
+        out = capsys.readouterr().out
+        assert "could not be checked" in out
+        assert "weights could not be downloaded" in out
+        assert "no mark found" not in out
+        # An intact receipt still counts when only the watermark could not be read.
+        assert cli(["verify", str(signed)]) == 0
+        capsys.readouterr()
+
+    empty = tmp_path / "no-audio.wav"
+    sf.write(empty, np.zeros(0), SAMPLE_RATE, subtype="PCM_16")
+    assert cli(["verify", str(empty)]) == 7
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (receipts.c2pa.C2paError("Remote: must fetch remote manifests from url"), "not fetched"),
+        (receipts.c2pa.C2paError.Io("Io: failed to fill whole buffer"), "failed to fill"),
+    ],
+)
+def test_a_receipt_that_could_not_be_looked_for(marker, tmp_path, monkeypatch, error, reason):
+    signed, _ = make_file(marker, tmp_path)
+    audio, sample_rate = sf.read(signed, dtype="int16")
+    marked = tmp_path / "marked.wav"
+    sf.write(marked, audio, sample_rate, subtype="PCM_16")
+    plain = tmp_path / "plain.wav"
+    sf.write(plain, speechlike(1.0), SAMPLE_RATE, subtype="PCM_16")
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(receipts.c2pa.Reader, "try_create", fail)
+    result = verify(plain, marker)
+    assert result["verdict"] == "unchecked"
+    assert reason in result["receipt_error"]
+    assert reason in receipts._describe(result)
+
+    # A watermark that was found still counts, without a word on the receipt.
+    result = verify(marked, marker)
+    assert result["verdict"] == "stripped"
+    assert "no receipt in the file" not in receipts._describe(result)
+
+
+def test_cli_refuses_a_trust_file_that_is_no_certificate(cli, tmp_path, capsys):
+    plain = tmp_path / "plain.wav"
+    sf.write(plain, speechlike(1.0), SAMPLE_RATE, subtype="PCM_16")
+    bad = tmp_path / "bad.pem"
+    bad.write_text("not a certificate")
+    assert cli(["verify", "--trust", str(bad), str(plain)]) == 1
+    assert "not a certificate" in capsys.readouterr().err
 
 
 def test_cli_does_not_pass_a_file_signed_by_a_stranger(cli, tmp_path, capsys):
