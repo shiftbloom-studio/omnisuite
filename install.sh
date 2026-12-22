@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-VERSION="0.1.0"                                          # bump on each release
+VERSION="0.2.0"                                          # bump on each release
 REPO="https://github.com/shiftbloom-studio/omnisuite"
 
 INSTALL_DIR="${OMNISUITE_HOME:-$HOME/.omnisuite}"
