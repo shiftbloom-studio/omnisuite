@@ -60,7 +60,14 @@ AI_SOURCE_TYPES = ("trainedAlgorithmicMedia", "compositeWithTrainedAlgorithmicMe
 KEY_LIFETIME = datetime.timedelta(days=3650)
 
 # Exit codes of ``verify``. 1 is a plain error, 2 is a usage error (argparse).
-EXIT_CODES = {"intact": 0, "stripped": 3, "broken": 4, "unmarked": 5, "untrusted": 6}
+EXIT_CODES = {
+    "intact": 0,
+    "stripped": 3,
+    "broken": 4,
+    "unmarked": 5,
+    "untrusted": 6,
+    "unchecked": 7,
+}
 
 
 # ── Signing keys ─────────────────────────────────────────────────────────────
@@ -448,8 +455,14 @@ def _has_manifest_chunk(path: Path) -> bool:
     return False
 
 
-def _read_manifest(path: Path, anchors: list[str], own_serial: str | None) -> dict | None:
-    """Read and validate the C2PA manifest of a file. None when there is none."""
+def _read_manifest(
+    path: Path, anchors: list[str], own_serial: str | None
+) -> tuple[dict | None, str | None]:
+    """Read and validate the C2PA manifest of a file.
+
+    Returns the receipt, or None when there is none, and the reason when the
+    file could not be checked for one.
+    """
     settings: dict = {
         # Reading a file must never make it phone anywhere.
         "verify": {"verify_trust": True, "remote_manifest_fetch": False, "ocsp_fetch": False}
@@ -471,18 +484,23 @@ def _read_manifest(path: Path, anchors: list[str], own_serial: str | None) -> di
         with c2pa.Context.from_dict(settings) as context:
             reader = c2pa.Reader.try_create(str(path), None, None, context=context)
             if reader is None:
-                return None
+                return None, None
             with reader:
                 store = json.loads(reader.json())
     except (c2pa.C2paError.NotSupported, c2pa.C2paError.Io, c2pa.C2paError.Other) as error:
         if _has_manifest_chunk(path):
             # The manifest is still in the file, but cut short or damaged at its start.
-            return {**unreadable, "problems": [str(error)]}
-        # Not a format C2PA can carry, or a file without a manifest.
-        return None
+            return {**unreadable, "problems": [str(error)]}, None
+        if isinstance(error, c2pa.C2paError.NotSupported):
+            # Not a format C2PA can carry, so there is no receipt to miss.
+            return None, None
+        return None, str(error)
     except c2pa.C2paError as error:
+        # c2pa-python has no class of its own for this one.
+        if str(error).startswith("Remote"):
+            return None, f"it is stored elsewhere and was not fetched. {error}"
         # There is a manifest, but it is damaged beyond reading.
-        return {**unreadable, "problems": [str(error)]}
+        return {**unreadable, "problems": [str(error)]}, None
 
     manifest = store.get("manifests", {}).get(store.get("active_manifest"), {})
     signature = manifest.get("signature_info", {})
@@ -512,13 +530,15 @@ def _read_manifest(path: Path, anchors: list[str], own_serial: str | None) -> di
         and own_serial is not None
         and signature.get("cert_serial_number") == own_serial,
         "problems": [str(f.get("code")) for f in failures],
-    }
+    }, None
 
 
 def _read_watermark(path: Path, watermark, receipts_dir: Path) -> dict:
     """Look for the watermark in a file and for receipts here that carry its tag."""
     try:
         audio, sample_rate = sf.read(str(path), dtype="float32", always_2d=True)
+        if not audio.size:
+            return {"found": None, "error": "the file has no audio in it"}
         score, tag = watermark.detect(audio.T, sample_rate)
     except Exception as error:  # decoding and model loading fail in many ways
         return {"found": None, "error": f"{type(error).__name__}: {error}"}
@@ -526,20 +546,25 @@ def _read_watermark(path: Path, watermark, receipts_dir: Path) -> dict:
     result: dict = {"found": score >= DETECTION_THRESHOLD, "score": round(score, 3)}
     if result["found"]:
         result["tag"] = format_tag(tag)
-        result["receipts_here"] = _receipts_with_tag(receipts_dir, result["tag"])
+        matches, unread = _receipts_with_tag(receipts_dir, result["tag"])
+        result["receipts_here"] = matches
+        if unread:
+            result["receipts_unread"] = unread
     return result
 
 
-def _receipts_with_tag(receipts_dir: Path, tag: str) -> list[dict]:
-    matches = []
+def _receipts_with_tag(receipts_dir: Path, tag: str) -> tuple[list[dict], int]:
+    """Receipts here that carry the tag, and how many could not be read."""
+    matches, unread = [], 0
     for receipt_path in sorted(receipts_dir.glob("*.json")):
         try:
             receipt = json.loads(receipt_path.read_text())
         except (OSError, ValueError):
+            unread += 1
             continue
         if receipt.get("watermark", {}).get("tag") == tag:
             matches.append({"id": receipt.get("id"), "created": receipt.get("created")})
-    return matches
+    return matches, unread
 
 
 def _on_record(receipts_dir: Path, receipt: dict | None) -> dict:
@@ -593,6 +618,16 @@ def _registry_named(
     return found
 
 
+def _read_certificate(path: Path) -> str:
+    """A certificate file as text. C2PA would blame a bad one on the checked file."""
+    pem = path.read_bytes()
+    try:
+        x509.load_pem_x509_certificates(pem)
+        return pem.decode()
+    except ValueError as error:
+        raise ValueError(f"not a certificate: {path}") from error
+
+
 def verify_file(
     path: Path,
     data_dir: Path = DATA_DIR,
@@ -611,7 +646,11 @@ def verify_file(
       can make such a file.
     * ``broken``: the manifest is there but the file changed after signing
     * ``stripped``: no manifest, but the watermark is still in the audio
-    * ``unmarked``: neither was found
+    * ``unmarked``: both were looked for and neither was found
+    * ``unchecked``: nothing was found, but at least one of the two could not be
+      looked for. ``receipt_error`` and ``watermark["error"]`` say why.
+
+    Raises ValueError when a file in ``trust`` is not a certificate.
 
     ``voice`` is only there for files this install signed and still has the
     receipt of: ``read-aloud`` when the voice was enrolled by reading a
@@ -622,20 +661,25 @@ def verify_file(
     receipt there when it is that same list.
     """
     keys_dir = data_dir / "keys"
-    anchors = [p.read_text() for p in (trust or [])]
+    anchors = [_read_certificate(p) for p in (trust or [])]
     own_serial = None
     if (keys_dir / "root.pem").exists() and (keys_dir / "signer.pem").exists():
-        anchors.append((keys_dir / "root.pem").read_text())
+        anchors.append(_read_certificate(keys_dir / "root.pem"))
         own = x509.load_pem_x509_certificate((keys_dir / "signer.pem").read_bytes())
         own_serial = str(own.serial_number)
 
-    receipt = _read_manifest(path, anchors, own_serial)
+    receipt, receipt_error = _read_manifest(path, anchors, own_serial)
     mark = _read_watermark(path, watermark or AudioSealWatermark(), data_dir / "receipts")
     if receipt is not None and receipt["tag"] and mark.get("found"):
         mark["matches_receipt"] = receipt["tag"] == mark["tag"]
 
     if receipt is None:
-        verdict = "stripped" if mark.get("found") else "unmarked"
+        if mark["found"]:
+            verdict = "stripped"
+        elif mark["found"] is None or receipt_error:
+            verdict = "unchecked"
+        else:
+            verdict = "unmarked"
     elif receipt["state"] == "trusted":
         verdict = "intact"
     elif receipt["state"] == "valid":
@@ -646,6 +690,7 @@ def verify_file(
         "file": str(path),
         "verdict": verdict,
         "receipt": receipt,
+        "receipt_error": receipt_error,
         "watermark": mark,
         "voice": _voice_on_record(data_dir / "receipts", receipt),
         "registry": _registry_named(receipt, registry, data_dir / "receipts"),
@@ -658,6 +703,7 @@ HEADLINES = {
     "broken": "receipt broken, the file changed after it was signed",
     "stripped": "watermarked as AI-generated, no receipt in the file",
     "unmarked": "no mark found",
+    "unchecked": "could not be checked",
 }
 
 
@@ -672,7 +718,9 @@ def _printable(value) -> str:
     return "".join(ch for ch in str(value) if ch.isprintable())
 
 
-def _receipt_lines(receipt: dict | None, verdict: str) -> list[str]:
+def _receipt_lines(receipt: dict | None, verdict: str, error: str | None) -> list[str]:
+    if error:
+        return [f"  receipt    not checked ({_printable(error)})"]
     if receipt is None:
         return ["  receipt    none in the file"]
     signer = _printable(receipt["signer"])
@@ -709,6 +757,10 @@ def _watermark_lines(mark: dict, has_receipt: bool) -> list[str]:
             f"             made here: {match['id']}, {match['created']}"
             for match in mark["receipts_here"]
         ] or ["             no receipt with this tag on this machine"]
+        if mark.get("receipts_unread"):
+            lines.append(
+                f"             receipts here that could not be read: {mark['receipts_unread']}"
+            )
     return lines
 
 
@@ -720,8 +772,10 @@ def _describe(result: dict) -> str:
         headline = "AI-generated, receipt intact"
     if verdict == "untrusted" and receipt["ai_generated"]:
         headline = "marked as AI-generated, by a signer unknown to this install"
+    if verdict == "stripped" and result.get("receipt_error"):
+        headline = "watermarked as AI-generated, the receipt could not be checked"
     lines = [f"{result['file']}: {headline}"]
-    lines += _receipt_lines(receipt, verdict)
+    lines += _receipt_lines(receipt, verdict, result.get("receipt_error"))
     lines += _watermark_lines(result["watermark"], receipt is not None)
     voice = result.get("voice")
     if voice:
@@ -737,6 +791,8 @@ def _describe(result: dict) -> str:
         )
     if verdict == "unmarked":
         lines.append("  This does not prove a person spoke it. Marks can be removed.")
+    if verdict == "unchecked":
+        lines.append("  This does not say the file has no mark, only that the check did not finish.")
     return "\n".join(lines)
 
 
@@ -753,7 +809,7 @@ def main(argv: list[str] | None = None) -> int:
         help="check a file for a receipt and a watermark",
         description="Exit code: 0 receipt intact, 3 no receipt but watermark "
         "found, 4 receipt broken, 5 no mark found, 6 receipt intact but from "
-        "an unknown signer, 1 error.",
+        "an unknown signer, 7 could not be checked, 1 error.",
     )
     verify.add_argument("file", type=Path)
     verify.add_argument(
@@ -772,12 +828,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"omnisuite: no such file: {needed}", file=sys.stderr)
             return 1
     listed_at = mandate.services()
-    result = verify_file(
-        args.file,
-        DATA_DIR,
-        trust=args.trust,
-        registry=listed_at.registry if listed_at else None,
-    )
+    try:
+        result = verify_file(
+            args.file,
+            DATA_DIR,
+            trust=args.trust,
+            registry=listed_at.registry if listed_at else None,
+        )
+    except ValueError as error:
+        print(f"omnisuite: {error}", file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2) if args.json else _describe(result))
     return EXIT_CODES[result["verdict"]]
 
