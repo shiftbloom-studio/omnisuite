@@ -1,10 +1,10 @@
-fastapi==0.165.0
-uvicorn==0.54.0
-python-multipart==0.0.34
+fastapi==0.170.1
+uvicorn==0.58.0
+python-multipart==0.0.37
 torch==2.15.0
 torchaudio==2.11.1
 torchcodec==0.17.0
 omnivoice==0.2.1
 audioseal==0.2.1
-c2pa-python==0.39.0
-cryptography==50.0.2
+c2pa-python==0.39.2
+cryptography==51.0.1
