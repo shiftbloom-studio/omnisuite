@@ -3,7 +3,7 @@ uvicorn==0.54.0
 python-multipart==0.0.37
 torch==2.15.0
 torchaudio==2.11.1
-torchcodec==0.17.0
+torchcodec==1.0.0
 omnivoice==0.2.1
 audioseal==0.2.2
 c2pa-python==0.39.2
