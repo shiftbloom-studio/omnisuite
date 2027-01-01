@@ -29,12 +29,32 @@ jobs:
         run: |
           python -c "from pathlib import Path; import shutil, zipfile, hashlib, os; tag = os.environ['RELEASE_TAG']; root = Path('.'); dist = root / 'dist'; bundle_root = dist / f'omnisuite-{tag}'; shutil.rmtree(bundle_root, ignore_errors=True); bundle_root.mkdir(parents=True, exist_ok=True); files = ['app.py', 'enrolment.py', 'mandate.py', 'receipts.py', 'runtime_config.py', 'test_engine.py', 'requirements.txt', 'start.sh', 'start.bat', 'LICENSE']; dirs = ['static']; [shutil.copy2(root / file_name, bundle_root / file_name) for file_name in files]; [shutil.copytree(root / dir_name, bundle_root / dir_name, dirs_exist_ok=True) for dir_name in dirs]; [ (bundle_root / path).mkdir(parents=True, exist_ok=True) for path in ('data/voices', 'data/generations', 'data/models') ]; archive = dist / f'omnisuite-{tag}.zip'; archive.unlink(missing_ok=True); zf = zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED); [zf.write(path, path.relative_to(dist)) for path in sorted(bundle_root.rglob('*')) if path.is_file()]; zf.close(); checksum = hashlib.sha256(archive.read_bytes()).hexdigest(); (dist / f'omnisuite-{tag}.sha256').write_text(f'{checksum}  {archive.name}\n', encoding='utf-8')"
 
+      # Notes you already wrote for this tag stay. Otherwise GitHub lists the
+      # merged pull requests, and the maintainer's own name is left out.
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md 2> view-error.txt &&
+             ! grep -q 'release not found' view-error.txt; then
+            cat view-error.txt >&2
+            echo "::error::Could not check whether release $RELEASE_TAG already has notes, so nothing was published."
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body |
+              sed 's/ by @fabianzimber in / in /' > release-notes.md
+          fi
+
       - name: Publish release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ github.ref_name }}
           name: "OmniSuite ${{ github.ref_name }}"
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             dist/*.zip
             dist/*.sha256
