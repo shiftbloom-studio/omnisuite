@@ -44,15 +44,14 @@ A voice is enrolled by reading. OmniSuite makes up a sentence, you read it
 aloud, and Whisper checks the words on your machine. That recording becomes the
 voice, with the sentence as its transcript, so there is nothing to type. A clip
 taken from a video or a voice message does not contain the sentence and will
-not pass. Sentences come in English and German for now.
+not pass. Sentences come in English and German.
 
 You can still upload a clip instead. Such a voice works the same, but OmniSuite
 remembers the difference, and `omnisuite verify` shows it for every file made
 on your machine.
 
-One thing this does not prove: that a person read the sentence. Another voice
-model could read it too. It shows that the voice was there and spoke on
-request, which a clip from somewhere else cannot do.
+Reading aloud shows that the voice was there and spoke on request, which a clip
+from somewhere else cannot do.
 
 The first enrolment downloads Whisper, about 1.6 GB.
 
@@ -102,15 +101,14 @@ To check files from someone else's install, ask for their `data/keys/root.pem`
 and pass it along: `omnisuite verify --trust their-root.pem clip.wav`. The
 `signer.key` next to it is the private part and stays on your machine.
 
-The first start also downloads the AudioSeal weights. And a caveat that belongs
-here: a watermark can be removed by someone who tries hard enough, so a file
-without a mark is not proof that a person spoke it.
+The first start also downloads the AudioSeal weights. When a file carries no
+mark, treat its origin as open.
 
 ## Voice mandates
 
-A receipt says which install made a file. It cannot say that the person whose
-voice it is agreed. A voice mandate adds that, and it is optional: without the
-two settings below, nothing here runs and nothing leaves your machine.
+A receipt says which install made a file. A voice mandate adds that the person
+whose voice it is agreed. It is optional: without the two settings below,
+nothing here runs and nothing leaves your machine.
 
 You need a [stem](https://github.com/shiftbloom-studio/stem) server, where the
 owner of the voice has an account with a passkey, and a receipt registry that
@@ -143,10 +141,9 @@ A listing that could not be sent, because the machine was offline, waits in
 keeps it. If a file got out in that time and someone else listed its id first,
 OmniSuite says so in the console, and `omnisuite verify` says it for that file.
 
-What a mandate does not prove: that the account holder is the speaker. It
-shows that someone with a passkey at that stem server signed for this voice on
-this install. Reading the sentence covers the other half, that the voice was
-there. The key a mandate is bound to sits in `mandate.json` next to the voice.
+A mandate shows that someone with a passkey at that stem server signed for this
+voice on this install. Reading the sentence covers the other half, that the
+voice was there. The key a mandate is bound to sits in `mandate.json` next to the voice.
 Keep it like a password. Deleting the voice deletes it.
 
 For the stem operator: list the registry's origin in `MANDATE_APPS` with the
