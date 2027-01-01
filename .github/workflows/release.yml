@@ -12,6 +12,7 @@ jobs:
   create-release:
     name: "Create GitHub Release"
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout

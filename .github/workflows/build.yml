@@ -13,6 +13,7 @@ jobs:
   package-source:
     name: "Build · Source Bundle"
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
