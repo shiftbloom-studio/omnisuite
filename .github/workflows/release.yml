@@ -38,7 +38,13 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if ! gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md 2>/dev/null; then
+          if ! gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md 2> view-error.txt &&
+             ! grep -q 'release not found' view-error.txt; then
+            cat view-error.txt >&2
+            echo "::error::Could not check whether release $RELEASE_TAG already has notes, so nothing was published."
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' release-notes.md; then
             gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$RELEASE_TAG" --jq .body |
               sed 's/ by @fabianzimber in / in /' > release-notes.md
           fi
