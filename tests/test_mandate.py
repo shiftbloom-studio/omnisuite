@@ -12,10 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import pytest
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
-)
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PublicKey
 
 import app as server
 import mandate
@@ -30,11 +27,11 @@ def b64u_decode(text):
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def read_jwt(token, x=None):
-    """Header and claims of a JWT. Checks the signature against ``x``, or the key in its header."""
+def read_jwt(token, pub=None):
+    """Header and claims of a JWT. Checks the signature against ``pub``, or the key in its header."""
     head, body, signature = token.split(".")
     header = json.loads(b64u_decode(head))
-    key = Ed25519PublicKey.from_public_bytes(b64u_decode(x or header["jwk"]["x"]))
+    key = MLDSA65PublicKey.from_public_bytes(b64u_decode(pub or header["jwk"]["pub"]))
     key.verify(b64u_decode(signature), f"{head}.{body}".encode())
     return header, json.loads(b64u_decode(body))
 
@@ -118,8 +115,8 @@ class Stand:
             right = terms["authorization_details"][0]
             if (
                 header["typ"] != "mandate-request+jwt"
-                or header["alg"] != "EdDSA"
-                or "d" in header["jwk"]
+                or header["alg"] != "ML-DSA-65"
+                or "priv" in header["jwk"]
                 or abs(time.time() - terms["iat"]) > 300
                 or right["locations"] != [self.registry]
                 or right["actions"] != ["speak"]
@@ -193,11 +190,11 @@ class Stand:
         if scheme != "Mandate" or "~" in token:
             raise Refused("invalid_chain")
         try:
-            _, claims = read_jwt(token, self.key["x"])
+            _, claims = read_jwt(token, self.key["pub"])
         except (InvalidSignature, ValueError):
             raise Refused("invalid_chain") from None
         try:
-            header, pop = read_jwt(headers.get("mandate-pop") or "", claims["cnf"]["jwk"]["x"])
+            header, pop = read_jwt(headers.get("mandate-pop") or "", claims["cnf"]["jwk"]["pub"])
         except (InvalidSignature, ValueError):
             raise Refused("invalid_pop") from None
         if (
@@ -321,8 +318,8 @@ def test_the_request_is_signed_by_the_key_it_names():
     key = mandate.new_key()
     token = mandate.request_jwt(key, "https://list.example.com", VOICE, "Ada")
     header, claims = read_jwt(token)
-    assert header == {"alg": "EdDSA", "typ": "mandate-request+jwt", "jwk": mandate.public_jwk(key)}
-    assert "d" not in header["jwk"]
+    assert header == {"alg": "ML-DSA-65", "typ": "mandate-request+jwt", "jwk": mandate.public_jwk(key)}
+    assert sorted(header["jwk"]) == ["alg", "kty", "pub"]
     assert claims["authorization_details"] == [
         {
             "type": "stem_mandate",
@@ -337,7 +334,7 @@ def test_the_request_is_signed_by_the_key_it_names():
     assert abs(claims["iat"] - time.time()) < 5
     # Not signed by anyone else.
     with pytest.raises(InvalidSignature):
-        read_jwt(token, mandate.new_key()["x"])
+        read_jwt(token, mandate.new_key()["pub"])
 
 
 def test_the_purpose_stays_one_readable_line():
@@ -351,10 +348,10 @@ def test_the_purpose_stays_one_readable_line():
 def test_a_proof_is_for_one_call():
     key = mandate.new_key()
     url = "https://list.example.com/voices/abc/receipts/1?x=1"
-    first = read_jwt(mandate.proof(key, "the.token.itself", "put", url), key["x"])
-    second = read_jwt(mandate.proof(key, "the.token.itself", "put", url), key["x"])
+    first = read_jwt(mandate.proof(key, "the.token.itself", "put", url), key["pub"])
+    second = read_jwt(mandate.proof(key, "the.token.itself", "put", url), key["pub"])
     header, claims = first
-    assert header == {"alg": "EdDSA", "typ": "mandate-pop+jwt"}
+    assert header == {"alg": "ML-DSA-65", "typ": "mandate-pop+jwt"}
     assert claims["htm"] == "PUT"
     assert claims["htu"] == "https://list.example.com/voices/abc/receipts/1"
     assert claims["ath"] == mandate._b64u(hashlib.sha256(b"the.token.itself").digest())
@@ -374,12 +371,12 @@ def test_asking_shows_where_to_sign_and_keeps_the_key_to_itself(stand, voice_dir
 
     wallet_file = voice_dir / mandate.WALLET_FILE
     wallet = json.loads(wallet_file.read_text())
-    assert wallet["request"]["key"]["d"]
+    assert wallet["request"]["key"]["priv"]
     if os.name != "nt":
         assert wallet_file.stat().st_mode & 0o777 == 0o600
     assert [p.name for p in voice_dir.iterdir() if p.name.endswith(".tmp")] == []
     # Nothing that could sign leaves through the state.
-    assert wallet["request"]["key"]["d"] not in json.dumps(shown)
+    assert wallet["request"]["key"]["priv"] not in json.dumps(shown)
 
     assert mandate.collect(stand.where, voice_dir, voice)["state"] == "waiting"
 
@@ -457,7 +454,7 @@ def test_renewing_does_not_end_the_mandate_that_still_runs(stand, voice_dir):
     mandate.collect(stand.where, voice_dir, voice)
     second = mandate.load_wallet(voice_dir, stand.where, voice)["signed"]
     assert second["id"] != first
-    assert second["key"]["x"] != wallet["signed"]["key"]["x"]
+    assert second["key"]["pub"] != wallet["signed"]["key"]["pub"]
 
 
 @pytest.mark.parametrize(
@@ -524,6 +521,19 @@ def test_a_wallet_is_for_one_clip_and_one_pair_of_servers(stand, voice_dir):
 
     (voice_dir / mandate.WALLET_FILE).write_text("not json")
     assert mandate.state(mandate.load_wallet(voice_dir, stand.where, voice)) == {"state": "none"}
+
+
+def test_a_mandate_bound_to_an_ed25519_key_no_longer_counts(stand, voice_dir):
+    voice = signed_voice(stand, voice_dir)
+    wallet = json.loads((voice_dir / mandate.WALLET_FILE).read_text())
+    wallet["version"] = 1
+    wallet["signed"]["key"] = {"kty": "OKP", "crv": "Ed25519", "x": "AA", "d": "AA"}
+    mandate.save_wallet(voice_dir, wallet)
+    # stem refuses its proofs, so the voice shows as not signed and the owner can ask again.
+    assert mandate.state(mandate.load_wallet(voice_dir, stand.where, voice)) == {"state": "none"}
+    mandate.ask(stand.where, voice_dir, voice, "Ada")
+    stand.approve()
+    assert mandate.collect(stand.where, voice_dir, voice)["state"] == "signed"
 
 
 # ── Listing receipts ─────────────────────────────────────────────────────────
@@ -814,7 +824,7 @@ def test_the_owner_signs_and_receipts_are_listed(signing_studio, tmp_path):
     assert shown["mandate"]["state"] == "signed"
     # The page never gets the key or the mandate itself.
     wallet = json.loads((data_dir / "voices" / voice["id"] / mandate.WALLET_FILE).read_text())
-    assert wallet["signed"]["key"]["d"] not in json.dumps(shown)
+    assert wallet["signed"]["key"]["priv"] not in json.dumps(shown)
     assert wallet["signed"]["mandate"] not in json.dumps(shown)
 
     response = http.post("/api/generate", data={"text": "Hello.", "voice_id": voice["id"]})
