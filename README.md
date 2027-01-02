@@ -112,7 +112,8 @@ nothing here runs and nothing leaves your machine.
 
 You need a [stem](https://github.com/shiftbloom-studio/stem) server, where the
 owner of the voice has an account with a passkey, and a receipt registry that
-takes stem's mandates.
+takes stem's mandates. The install's key and its signatures are ML-DSA-65
+(FIPS 204, post-quantum), which needs a stem newer than 1.2.0.
 
 ```sh
 export OMNISUITE_STEM_URL=https://id.example.com
@@ -144,7 +145,9 @@ OmniSuite says so in the console, and `omnisuite verify` says it for that file.
 A mandate shows that someone with a passkey at that stem server signed for this
 voice on this install. Reading the sentence covers the other half, that the
 voice was there. The key a mandate is bound to sits in `mandate.json` next to the voice.
-Keep it like a password. Deleting the voice deletes it.
+Keep it like a password. Deleting the voice deletes it. It is an ML-DSA-65 key (FIPS 204,
+post-quantum). Mandates from before, bound to an Ed25519 key, no longer count: press
+"Confirm with passkey" once more for those voices.
 
 For the stem operator: list the registry's origin in `MANDATE_APPS` with the
 action `speak`. OmniSuite asks for that action under `voices/<hash of the

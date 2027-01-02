@@ -10,8 +10,9 @@ look its receipt up there and see whether the mandate still stands.
 All of this is off unless ``OMNISUITE_STEM_URL`` and ``OMNISUITE_REGISTRY_URL`` are
 set. Nothing here sends audio or text anywhere: a listing holds hashes and marks.
 
-The wire format is stem's (docs/mandates.md there): an Ed25519 key per mandate, a
-signed request, and a fresh proof of possession with every call.
+The wire format is stem's (docs/mandates.md there): an ML-DSA-65 key (FIPS 204,
+post-quantum) per mandate, a signed request, and a fresh proof of possession with
+every call.
 """
 
 from __future__ import annotations
@@ -31,8 +32,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 
 STEM_ENV = "OMNISUITE_STEM_URL"
 REGISTRY_ENV = "OMNISUITE_REGISTRY_URL"
@@ -41,8 +41,11 @@ ACTION = "speak"
 MANDATE_SECONDS = 30 * 24 * 3600  # the longest stem signs for
 REQUEST_TYP = "mandate-request+jwt"
 POP_TYP = "mandate-pop+jwt"
+KEY_ALG = "ML-DSA-65"
 
 WALLET_FILE = "mandate.json"
+# 2: ML-DSA-65 keys. Version 1 held Ed25519 keys, which stem no longer takes.
+WALLET_VERSION = 2
 TIMEOUT_SECONDS = 10
 MAX_ANSWER_BYTES = 64 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -129,34 +132,24 @@ def _compact(value: dict) -> bytes:
 
 
 def new_key() -> dict:
-    """A new Ed25519 key as a private JWK. The mandate will be bound to it."""
-    private = Ed25519PrivateKey.generate()
+    """A new ML-DSA-65 key as a private JWK (RFC 9964). The mandate will be bound to it."""
+    private = MLDSA65PrivateKey.generate()
     return {
-        "kty": "OKP",
-        "crv": "Ed25519",
-        "x": _b64u(
-            private.public_key().public_bytes(
-                serialization.Encoding.Raw, serialization.PublicFormat.Raw
-            )
-        ),
-        "d": _b64u(
-            private.private_bytes(
-                serialization.Encoding.Raw,
-                serialization.PrivateFormat.Raw,
-                serialization.NoEncryption(),
-            )
-        ),
+        "kty": "AKP",
+        "alg": KEY_ALG,
+        "pub": _b64u(private.public_key().public_bytes_raw()),
+        "priv": _b64u(private.private_bytes_raw()),  # the 32-byte seed
     }
 
 
 def public_jwk(key: dict) -> dict:
-    return {"kty": key["kty"], "crv": key["crv"], "x": key["x"]}
+    return {"kty": key["kty"], "alg": key["alg"], "pub": key["pub"]}
 
 
 def sign_jwt(key: dict, header: dict, claims: dict) -> str:
-    """A compact JWT signed with ``key`` (EdDSA)."""
-    private = Ed25519PrivateKey.from_private_bytes(_b64u_decode(key["d"]))
-    signed = f"{_b64u(_compact({'alg': 'EdDSA', **header}))}.{_b64u(_compact(claims))}"
+    """A compact JWT signed with ``key`` (ML-DSA-65)."""
+    private = MLDSA65PrivateKey.from_seed_bytes(_b64u_decode(key["priv"]))
+    signed = f"{_b64u(_compact({'alg': KEY_ALG, **header}))}.{_b64u(_compact(claims))}"
     return f"{signed}.{_b64u(private.sign(signed.encode()))}"
 
 
@@ -261,7 +254,7 @@ def send(method: str, url: str, body: dict, headers: dict | None = None) -> tupl
 # One file next to the voice's clip. It holds the private key the mandate is bound
 # to, so it is written owner-only and never served.
 #
-#   {"version": 1, "stem": ..., "registry": ..., "voice": <sha256 of the clip>,
+#   {"version": 2, "stem": ..., "registry": ..., "voice": <sha256 of the clip>,
 #    "request": {"key", "id", "user_code", "approve_url", "expires"},   while waiting
 #    "signed":  {"key", "mandate", "id", "expires", "ended"?}}          once approved
 
@@ -280,10 +273,16 @@ def load_wallet(voice_dir: Path, where: Services, voice: str) -> dict:
         wallet = json.loads((voice_dir / WALLET_FILE).read_text())
     except (OSError, ValueError):
         wallet = None
-    fresh = {"version": 1, "stem": where.stem, "registry": where.registry, "voice": voice}
+    fresh = {
+        "version": WALLET_VERSION,
+        "stem": where.stem,
+        "registry": where.registry,
+        "voice": voice,
+    }
     if not isinstance(wallet, dict):
         return fresh
-    # Another server, or a clip that changed since: what was signed no longer applies.
+    # Another server, a clip that changed since, or an older kind of key: what was
+    # signed no longer applies.
     if any(wallet.get(key) != value for key, value in fresh.items()):
         return fresh
     return wallet
@@ -396,11 +395,11 @@ def _accept(token: object, key: dict, where: Services, voice: str) -> dict:
     """Check that a collected mandate is the one that was asked for."""
     try:
         claims = claims_of(token) if isinstance(token, str) else {}
-        holder = claims.get("cnf", {}).get("jwk", {}).get("x")
+        holder = claims.get("cnf", {}).get("jwk", {}).get("pub")
     except (ValueError, AttributeError):
         claims, holder = {}, None
     if (
-        holder != key["x"]
+        holder != key["pub"]
         or claims.get("authorization_details") != rights(where.registry, voice)
         or not isinstance(claims.get("jti"), str)
         or not isinstance(claims.get("exp"), int)
