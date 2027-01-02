@@ -111,8 +111,8 @@ whose voice it is agreed. It is optional: without the two settings below,
 nothing here runs and nothing leaves your machine.
 
 You need a [stem](https://github.com/shiftbloom-studio/stem) server, where the
-owner of the voice has an account with a passkey, and a receipt registry that
-takes stem's mandates. The install's key and its signatures are ML-DSA-65
+owner of the voice has an account with an ML-DSA passkey, and a receipt registry
+that takes stem's mandates. The install's key and its signatures are ML-DSA-65
 (FIPS 204, post-quantum), which needs a stem newer than 1.2.0.
 
 ```sh
